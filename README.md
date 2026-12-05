@@ -4,14 +4,14 @@
 
 ### Spec-then-build for Claude Code: a strong model plans and reviews, a cheaper one codes
 
-Quality-gate hooks, a guard on your guidance files, bundled MCP servers and ten dev skills, in one plugin.<br>
+Quality-gate hooks, a guard on your guidance files, bundled MCP servers and eleven dev skills, in one plugin.<br>
 **Planned work. Enforced gates. Reviewed diffs.**
 
 </div>
 
 ## Why dev-flow
 
-Agents left to their own devices code fast and skip the parts that keep code maintainable: planning before the diff, and checking after it. dev-flow is a Claude Code plugin that puts a strong model in charge of the plan and the review, and a cheaper model in charge of typing it in. `/dev-flow:spec` has Opus write a spec and a test-first, task-by-task plan you approve; replying `ok build` or running `/dev-flow:build` has the agent named by each task's title tag (`implementer` when untagged) build it one task at a time on the model and effort the plan names for that task, then hands the finished diff to `security-reviewer` (always Opus) and the `reviewer` on the plan's `Review:` model; a plan-reviewer, `implementer` or `reviewer` job the plan does not route runs on your session's current model and effort, and a tag-routed builder with no `Model:` line runs on its own frontmatter model. Two hooks enforce the parts an agent would otherwise skip: a pre-write guard blocks unapproved edits to `AGENTS.md`/`CLAUDE.md`/`.claude/rules/*.md`, and a stop gate blocks "done" while `.claude/test-cmd` fails; where an organization's managed settings block plugin hooks, dev-flow falls back to explicit, instruction-level checks instead (see [Managed settings: hooks disabled by your organization](#managed-settings-hooks-disabled-by-your-organization)). It also bundles MCP servers and ten dev skills.
+Agents left to their own devices code fast and skip the parts that keep code maintainable: planning before the diff, and checking after it. dev-flow is a Claude Code plugin that puts a strong model in charge of the plan and the review, and a cheaper model in charge of typing it in. `/dev-flow:spec` has Opus write a spec and a test-first, task-by-task plan you approve; replying `ok build` or running `/dev-flow:build` has the agent named by each task's title tag (`implementer` when untagged) build it one task at a time on the model and effort the plan names for that task, then hands the finished diff to the `reviewer` on the plan's `Review:` model, and to `security-reviewer` (always Opus) when the diff [touches risky areas](#review-risk-check); a plan-reviewer, `implementer` or `reviewer` job the plan does not route runs on your session's current model and effort, and a tag-routed builder with no `Model:` line runs on its own frontmatter model. Two hooks enforce the parts an agent would otherwise skip: a pre-write guard blocks unapproved edits to `AGENTS.md`/`CLAUDE.md`/`.claude/rules/*.md`, and a stop gate blocks "done" while `.claude/test-cmd` fails; where an organization's managed settings block plugin hooks, dev-flow falls back to explicit, instruction-level checks instead (see [Managed settings: hooks disabled by your organization](#managed-settings-hooks-disabled-by-your-organization)). It also bundles MCP servers and eleven dev skills.
 
 ## Getting Started
 
@@ -207,8 +207,8 @@ Three peer paths. The hooks (guard, per-edit checks, stop gate, compaction snaps
 | Command | Use it when | What it does |
 |---|---|---|
 | `/dev-flow:spec <feature>` | you want an approved plan before any code | Opus `spec-architect` investigates, runs the [clarification check](#clarification-check), writes `.claude/specs/<slug>.md` (ending in "Assumptions and open questions") + `.claude/plans/<slug>.md` with test-first tasks. No code. `plan-reviewer`, on the model and effort the plan names, then checks the plan against the spec and the code ([Plan review](#plan-review)). |
-| `ok build` (reply after spec) | the plan is right; keep going in this conversation | Runs the build procedure inline: orchestration on the current model, coding on `implementer` or the task's tag-routed builder at each task's `Model:` and `Effort:`, then `security-reviewer` on its Opus pin, then `reviewer` at the plan's `Review:`. |
-| `/dev-flow:build <slug>` | you want the build phase orchestrated by the cheaper model | Sonnet asks branch (default) or worktree and whether to start from the current (default) or the default branch, runs each task via `implementer` or the agent its title tag names, at each task's model and effort, then `security-reviewer` and `reviewer` (at the plan's `Review:` model and effort) on the final diff, then `verify-done`. Never merges or pushes (`commands/build.md` steps 2–7). |
+| `ok build` (reply after spec) | the plan is right; keep going in this conversation | Runs the build procedure inline: orchestration on the current model, coding on `implementer` or the task's tag-routed builder at each task's `Model:` and `Effort:`, then `security-reviewer` on its Opus pin if the diff is [risky](#review-risk-check), then `reviewer` at the plan's `Review:`. |
+| `/dev-flow:build <slug>` | you want the build phase orchestrated by the cheaper model | Sonnet asks branch (default) or worktree and whether to start from the current (default) or the default branch, runs each task via `implementer` or the agent its title tag names, at each task's model and effort, then `security-reviewer` (only for a [risky diff](#review-risk-check)) and `reviewer` (at the plan's `Review:` model and effort) on the final diff, then `verify-done`. Never merges or pushes (`commands/build.md` steps 2–7). |
 | `/dev-flow:onboard` | first time in a repo | CodeGraph index, then guidance file + rules, then verified hook commands, pausing at every guarded write. |
 
 Plans and specs live in `.claude/specs/` and `.claude/plans/` (previously under `docs/`); they are local work product, not committed, so add both to your repo's `.gitignore` (otherwise they show as untracked changes and make the stop gate run tests on Q&A turns). If you choose a worktree when the build asks, it is created at `.claude/worktrees/<slug>` on a new branch from the current or the default branch, whichever you pick, with copies of the plan and spec; gitignore `.claude/worktrees/` too. New branches, from the build or the `git-workflow` skill, are named `[<prefix>/]<type>/<name>`: `<type>` is `feature`, `fix`, `chore` or `refactor`, picked from what the work is, and `<name>` is the plan slug or a short slug. To give a project a prefix, commit a one-line `.claude/branch-prefix` file, for example `team-web`, so a feature branch becomes `team-web/feature/<name>`. Only the branch carries the prefixes; a worktree's directory stays `.claude/worktrees/<name>`.
@@ -240,7 +240,7 @@ Model pinning per stage is documented in frontmatter but not verified live — s
 | `plan-reviewer` (routed) | Agent | Judges a plan that passed plan-check against its spec and the code it touches; replies `PASS` or `REVISE` with cited findings. Read-only allowlist (Read, Grep, Glob, codegraph). |
 | `implementer` (routed) | Agent | Implements one plan task test-first, escalates with `BLOCKED`. Tool allowlist: read, edit, write, Bash, codegraph and context7; no web fetch or search, no subagents, no semble or browser tools. |
 | `backend-implementer`, `frontend-implementer`, `qa-engineer`, `devops-engineer`, `docs-writer` (routed) | Agent | Tag-routed builders: `/dev-flow:build` sends a `[backend]`, `[frontend]`, `[qa]`, `[devops]` or `[docs]` task to the matching agent and an untagged one to `implementer`. Each carries the implementer contract verbatim (checked by `tests/agents.sh`) plus its own rules; `frontend-implementer` and `qa-engineer` also get the `chrome-devtools` tools; `qa-engineer` uses the repo's e2e runner and sets up Playwright when there is none. No subagent tools. |
-| `security-reviewer` (Opus) | Agent | Security review of the final diff in `/dev-flow:build` step 5, before `reviewer`. Read-only (Read, Grep, Glob, codegraph). |
+| `security-reviewer` (Opus) | Agent | Security review of a final diff: in `/dev-flow:build` step 5 and in `pr-review`, only when the [risk check](#review-risk-check) is not clear. Read-only (Read, Grep, Glob, codegraph). |
 | `requirements-analyst` (Opus) | Agent | Turns a rough request into acceptance criteria, non-goals and open questions for `/dev-flow:spec`. Read-only; no command dispatches it, so ask for it by name. |
 | `bug-triager` (Sonnet) | Agent | Reproduces a reported bug and names its root cause and the failing test to write; edits nothing; no command dispatches it, so ask for it by name, then fix with `fix-bug`. |
 | `reviewer` (routed) | Agent | Diff review against spec. No shell or file-writing tools (Read, Grep, Glob, codegraph), so it cannot change the tree or git state; `/dev-flow:build` passes in the diff, commit log and test-command result. |
@@ -254,6 +254,7 @@ Model pinning per stage is documented in frontmatter but not verified live — s
 | `dead-code-audit` | Skill | Report-only cleanup audit. |
 | `git-workflow` | Skill | Branches (named `[<prefix>/]<type>/<name>`, asking branch or worktree, and current or default branch as the base, for a new one), commits, PR text, review feedback. Never pushes unasked. |
 | `security-review` | Skill | Auth, injection, secrets, PCI-adjacent and dependency checklist. Report-only. Points to `/dev-flow:threat-model` for whole-surface modelling. |
+| `pr-review` | Skill | Reviews a GitHub PR, GitLab MR or local diff: `reviewer` on Sonnet, plus `security-reviewer` only for a [risky diff](#review-risk-check). Never checks out, runs, comments or approves. |
 | `db-migration` | Skill | Expand/migrate/contract, backfills, rollback. Never runs against shared DBs. |
 | `post-edit-check` | Hook | Syntax and lint on each edited file (PHP, Python, TS/JS, JSON). |
 | `stop-gate` | Hook | Runs `.claude/test-cmd` before Claude can finish, retrying up to 3 times before giving up (see below). |
@@ -747,6 +748,16 @@ Defaults are 16000 bytes (error), 14000 bytes (warning) and 0.30 similarity. The
 
 Exit codes: 0 no errors (warnings allowed), 1 at least one error, 2 usage or environment problem, printed as `error=<reason>` (`usage`, `root-missing`, `jq-missing`, `plugin-json`) then `summary=`. It runs from `.claude/test-cmd` and as the free `asset-lint` job in `.github/workflows/evals.yml`, which needs no secrets and also runs on fork PRs. That workflow's path filter does not include `.claude/rules/**`, so a PR that changes only rule files does not trigger CI; `.claude/test-cmd` still lints them locally. Covered by `tests/asset-lint.sh`.
 
+### Review risk check
+
+`bash plugins/dev-flow/scripts/review-risk.sh <diff-file>` decides whether a diff needs `security-reviewer`. It takes a git unified diff with `a/` and `b/` prefixes (from `git diff`, `gh pr diff` or `glab mr diff --raw`) and matches keywords in changed paths and in added and removed lines. The categories are `dependencies`, `ci-infra`, `secrets-config`, `auth`, `payments`, `crypto`, `uploads`, `entry-point`, `injection`, `outbound` and `unsafe-default`. Output is one `risk=<category> path=<path>` line per match, then `files=`, `risks=`, `result=clear|risky` and `summary=`. Exit 0 is clear, 1 risky, 2 an error (`usage`, `diff-missing`, `not-diff`); `/dev-flow:build` and `pr-review` skip the security review only on exit 0. Covered by `tests/review-risk.sh`.
+
+It is a keyword heuristic, not a security analysis. It misses risky changes that use none of its words (an ownership check expressed as `where owner_id`, for example), does not match documentation files (`.md`, `.mdx`, `.rst`, `.adoc`, so prompt and agent files are never flagged by content or path), and flags harmless ones. Ask for the security review, or run the `security-review` skill, when you know a change is sensitive.
+
+#### Reviewing a PR, MR or local diff
+
+Ask for it ("review PR 12", an MR link, "review my changes") or run `/dev-flow:pr-review <target>`. It needs `gh` or `glab` signed in for a PR or MR. It saves the diff to a temporary file that the agents Read, runs `reviewer` on `sonnet` (say so if you want `opus`), and adds `security-reviewer` when the risk check is not clear or you ask. Nothing is checked out or run, so for a PR the surrounding code the agents Read is your current checkout. Run one review per fresh session to keep context small, for example `claude --model sonnet "/dev-flow:pr-review 12"`. Not yet run in a live session, and the GitLab commands are not tested against a real merge request.
+
 ### Security targets config
 
 `.claude/security-targets.json` (schema `dev-flow/security-targets/v1`, template `templates/security-targets.example.json`) lists the non-production targets that future load and active-security agents may touch, and the ceilings. A field is required unless marked optional:
@@ -797,7 +808,7 @@ Nothing in this release calls the validator yet: it is the gate the planned secu
 | `/dev-flow:build` orchestration | Sonnet |
 | `implementer` | each task's `Model:` and `Effort:`; the session's model when the plan has none |
 | tag-routed builders | each task's `Model:` and `Effort:`; their frontmatter model (`docs-writer` Haiku, the others Sonnet) when the task has none |
-| `security-reviewer` | Opus (frontmatter); not routed by the plan |
+| `security-reviewer` | Opus (frontmatter); not routed by the plan; skipped for a diff the [risk check](#review-risk-check) clears |
 | `requirements-analyst`, `bug-triager` | Opus and Sonnet (frontmatter); not part of the build |
 | `reviewer` | the plan's `Review: <model> <effort>`; the session's model when the plan has none |
 | `/dev-flow:threat-model` and `threat-modeler` | Sonnet orchestrates; Opus models |
@@ -831,7 +842,7 @@ Not verified live in this repo. The build reports what it passed, not what ran.
 |---|---|---|
 | Orchestration (reading the plan, dispatching tasks, running the loop) | Stays on whichever model is running the session — Opus, since that's what `/dev-flow:spec` pinned | Switches to Sonnet, per that command's own `model:` frontmatter |
 | Actual coding (`implementer` or the task's tag-routed builder) | each task's `Model:` and `Effort:`; else the session's for `implementer` (Opus here), or the builder's frontmatter model | each task's `Model:` and `Effort:`; else the session's for `implementer` (probably Sonnet here), or the builder's frontmatter model |
-| Security review (`security-reviewer` subagent) | Opus, its own pin | same |
+| Security review (`security-reviewer` subagent), risky diffs only | Opus, its own pin | same |
 | Final review (`reviewer` subagent) | the plan's `Review:`, else the session's | same |
 
 So `ok build` saves you retyping the slug and slash command, at the cost of the orchestration chatter running on the pricier model. Routed tasks run on their own model either way, since the orchestrator passes it on every dispatch; an unrouted `implementer` task follows the session's model, an unrouted builder task its frontmatter model, and `security-reviewer` is Opus either way. `/dev-flow:spec` says this out loud before proceeding. This depends on Claude Code actually pinning a command's model on explicit invocation, as its frontmatter documents — I haven't verified that live in this sandbox (same caveat as the model-routing section below).
@@ -873,7 +884,7 @@ From v1.10.0 the block message's second line names the version that fired, so a 
 
 **A step reports TIMED OUT.** Run that one command on its own to see what it wants — usually network (`npm install -g`, a GitHub clone) or credentials for a private marketplace repo. `--skip-codegraph` lets you get the rest installed meanwhile.
 
-**Installed but nothing appears.** Restart Claude Code, then `claude plugin list` and `claude plugin details dev-flow`. The inventory should read: Skills 17 (10 skills + the 7 commands), Agents 13, Hooks 5 (PreToolUse, PostToolUse, Stop, PreCompact, SessionStart), MCP servers 4.
+**Installed but nothing appears.** Restart Claude Code, then `claude plugin list` and `claude plugin details dev-flow`. The inventory should read: Skills 18 (11 skills + the 7 commands), Agents 13, Hooks 5 (PreToolUse, PostToolUse, Stop, PreCompact, SessionStart), MCP servers 4.
 
 **Context cost.** `claude plugin details dev-flow` reported **~2,257 always-on tokens** per session for 1.19.0 (Claude Code 2.1.287, 2026-10-12), with each skill's body loaded only when it fires. 1.20.0 reports **~2,331** (+74, the `plan-reviewer` description). 1.25.0 shortens the skill and agent descriptions from 6,411 to 5,126 bytes (asset-lint `desc_bytes`; 5,322 after 1.25.1 restored some trigger phrases) and no longer bundles `chrome-devtools` (see MCP servers). 1.27.0 bundles `chrome-devtools` again (about 7.3K tokens of tool schemas where they are not deferred) and adds eight agent descriptions and the `visual-verify` skill description. Worth checking yourself if you stack several plugins.
 
