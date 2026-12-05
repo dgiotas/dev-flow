@@ -21,6 +21,10 @@ case "$step3" in *'a tagged `Manual:` task'*) pass "step 3 has tagged Manual ref
 step5=$(grep '^5\. ' "$b")
 case "$step5" in *'`security-reviewer`'*) pass "step 5 invokes security-reviewer" ;; *) bad "step 5 invokes security-reviewer" ;; esac
 
+for s in 'review-risk.sh' 'Only on exit 0 skip the security review'; do
+  if grep -qF -- "$s" "$b"; then pass "has $s"; else bad "has $s"; fi
+done
+
 step6=$(grep '^6\. ' "$b")
 case "$step6" in *'`reviewer`'*) pass "step 6 invokes reviewer" ;; *) bad "step 6 invokes reviewer" ;; esac
 case "$step6" in *security-reviewer*) pass "step 6 names security-reviewer" ;; *) bad "step 6 names security-reviewer" ;; esac
